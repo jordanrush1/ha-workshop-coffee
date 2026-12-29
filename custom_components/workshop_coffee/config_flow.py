@@ -292,6 +292,9 @@ class WorkshopCoffeeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="signature",
             data_schema=schema,
             errors=errors,
+            description_placeholders={
+                "portal_url": f"view-source:{DEFAULT_STORE_URL}{DEFAULT_PORTAL_PATH}"
+            },
         )
 
     async def async_step_reauth(

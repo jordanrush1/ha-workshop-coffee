@@ -23,7 +23,7 @@
       },
       "signature": {
         "title": "Connect with Portal Signature",
-        "description": "Paste the HTML or validation snippet from view-source:https://workshopcoffee.com/pages/manage-subscriptions (works great from mobile Chrome), OR fill in shopifyId, signature, and exp manually. Note: signatures expire after 10 days.",
+        "description": "Paste the HTML or validation snippet from {portal_url} (works great from mobile Chrome), OR fill in shopifyId, signature, and exp manually. Note: signatures expire after 10 days.",
         "data": {
           "raw_validation": "Pasted page source / validation snippet",
           "shopify_id": "Shopify customer ID (optional if pasted above)",
