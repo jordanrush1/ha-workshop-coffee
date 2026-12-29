@@ -1,0 +1,13 @@
+{
+  "domain": "workshop_coffee",
+  "name": "Workshop Coffee",
+  "codeowners": ["@jordanrush1"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/jordanrush1/ha-workshop-coffee",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/jordanrush1/ha-workshop-coffee/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
