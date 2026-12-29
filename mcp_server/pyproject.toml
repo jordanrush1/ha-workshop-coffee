@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workshop-coffee-mcp"
+version = "1.0.0"
+description = "Self-hosted, zero-telemetry Streamable HTTP MCP server for Workshop Coffee (Smartrr) subscriptions"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.6.0,<2",
+    "httpx>=0.27.0",
+    "starlette>=0.40.0",
+    "uvicorn>=0.30.0",
+]
+
+[project.scripts]
+workshop-coffee-mcp = "workshop_coffee_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

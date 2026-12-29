@@ -1,0 +1,114 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Workshop Coffee Setup",
+        "description": "Choose how Home Assistant should authenticate with your Workshop Coffee Smartrr subscription portal.",
+        "menu_options": {
+          "cookie": "Shopify session cookie (Recommended - auto-renews 10-day signature)",
+          "signature": "Smartrr portal signature / view-source HTML"
+        }
+      },
+      "cookie": {
+        "title": "Connect with Shopify Session Cookie",
+        "description": "Log in at workshopcoffee.com/pages/manage-subscriptions, open DevTools > Network, copy the Cookie request header, and paste it below. Home Assistant will silently renew the 10-day Smartrr signature automatically.",
+        "data": {
+          "cookie": "Shopify session Cookie header",
+          "country_code": "Country code",
+          "store_url": "Storefront URL",
+          "shop_domain": "MyShopify domain",
+          "portal_path": "Manage subscriptions path",
+          "api_base_url": "Smartrr API base URL"
+        }
+      },
+      "signature": {
+        "title": "Connect with Portal Signature",
+        "description": "Paste the HTML or validation snippet from view-source:https://workshopcoffee.com/pages/manage-subscriptions (works great from mobile Chrome), OR fill in shopifyId, signature, and exp manually. Note: signatures expire after 10 days.",
+        "data": {
+          "raw_validation": "Pasted page source / validation snippet",
+          "shopify_id": "Shopify customer ID (optional if pasted above)",
+          "signature": "Smartrr portal signature (optional if pasted above)",
+          "exp": "Expiry epoch ms (optional if pasted above)",
+          "country_code": "Country code",
+          "store_url": "Storefront URL",
+          "shop_domain": "MyShopify domain",
+          "portal_path": "Manage subscriptions path",
+          "api_base_url": "Smartrr API base URL"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Workshop Coffee",
+        "description": "Your Workshop Coffee session or 10-day Smartrr portal signature has expired. Paste a fresh Shopify Cookie header OR a fresh view-source / validation snippet.",
+        "data": {
+          "cookie": "New Shopify session Cookie header",
+          "raw_validation": "New page source / validation snippet"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Workshop Coffee",
+        "description": "Update your Shopify Cookie header or paste a fresh Smartrr validation snippet.",
+        "data": {
+          "cookie": "New Shopify session Cookie header",
+          "raw_validation": "New page source / validation snippet"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach Workshop Coffee or Smartrr API. Check your network and URLs.",
+      "invalid_auth": "Authentication failed. Ensure you are signed in and pasted a valid, unexpired Cookie or Smartrr validation snippet.",
+      "unknown": "Unexpected error occurred while connecting to Workshop Coffee."
+    },
+    "abort": {
+      "already_configured": "This Workshop Coffee account is already configured.",
+      "reauth_successful": "Re-authentication succeeded.",
+      "reconfigure_successful": "Credentials updated successfully."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Workshop Coffee Options",
+        "data": {
+          "scan_interval": "Polling interval (seconds)",
+          "roast_profile": "Roast profile for degas window",
+          "espresso_degas_days": "Espresso degas days",
+          "filter_degas_days": "Filter degas days",
+          "delivery_working_days": "Estimated shipping working days",
+          "calendar_horizon_days": "Calendar projection horizon"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "subscription_status": { "name": "Subscription status" },
+      "next_billing_date": { "name": "Next billing date" },
+      "estimated_dispatch_date": { "name": "Estimated dispatch date" },
+      "estimated_delivery_date": { "name": "Estimated delivery date" },
+      "current_coffee": { "name": "Current coffee" },
+      "frequency": { "name": "Frequency" },
+      "subscription_price": { "name": "Subscription price" },
+      "latest_order": { "name": "Latest order" },
+      "degas_status": { "name": "Degas status" },
+      "active_subscriptions": { "name": "Active subscriptions" },
+      "total_orders": { "name": "Total orders" },
+      "session_expires_at": { "name": "Portal signature expires" }
+    },
+    "binary_sensor": {
+      "subscription_active": { "name": "Subscription active" },
+      "subscription_paused": { "name": "Subscription paused" },
+      "beans_ready_to_brew": { "name": "Beans ready to brew" },
+      "delivery_upcoming_soon": { "name": "Delivery upcoming soon" }
+    },
+    "calendar": {
+      "schedule": { "name": "Schedule" }
+    },
+    "button": {
+      "refresh": { "name": "Refresh" },
+      "skip_next": { "name": "Skip next delivery" },
+      "send_now": { "name": "Send now" },
+      "pause": { "name": "Pause subscription" },
+      "resume": { "name": "Resume subscription" }
+    }
+  }
+}

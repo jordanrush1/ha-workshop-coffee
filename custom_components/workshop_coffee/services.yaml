@@ -1,0 +1,194 @@
+refresh_data:
+  name: Refresh data
+  description: Fetch the latest Workshop Coffee subscription, schedule, and order data.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID when multiple accounts are configured.
+      selector:
+        text:
+
+skip_delivery:
+  name: Skip delivery
+  description: Skip an upcoming scheduled coffee delivery date.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    delivery_date:
+      name: Delivery billing date
+      description: Optional ISO date or timestamp to skip (defaults to next scheduled delivery).
+      selector:
+        text:
+
+unskip_delivery:
+  name: Unskip delivery
+  description: Restore a previously skipped delivery date.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    delivery_date:
+      name: Delivery billing date
+      description: Optional ISO date or timestamp to unskip (defaults to next skipped delivery).
+      selector:
+        text:
+
+pause_subscription:
+  name: Pause subscription
+  description: Pause your coffee subscription, optionally with an automatic resume date.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    unpause_date:
+      name: Resume date
+      description: Optional ISO date (YYYY-MM-DD) when the subscription should automatically resume.
+      selector:
+        text:
+
+resume_subscription:
+  name: Resume subscription
+  description: Reactivate a paused Workshop Coffee subscription.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+
+send_now:
+  name: Send now
+  description: Trigger an immediate order and roast for your subscription.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    target_date:
+      name: Target date
+      description: Optional ISO timestamp (defaults to now).
+      selector:
+        text:
+
+set_next_date:
+  name: Set next billing date
+  description: Reschedule the next billing and shipment date for your subscription.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    next_date:
+      name: Next billing date
+      description: New ISO date (YYYY-MM-DD or full ISO-8601 timestamp).
+      required: true
+      selector:
+        text:
+
+change_frequency:
+  name: Change frequency
+  description: Switch your subscription to a different Shopify selling plan (delivery cadence).
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    selling_plan_id:
+      name: Selling plan ID
+      description: Numeric Shopify selling plan ID or gid://shopify/SellingPlan/... GID.
+      required: true
+      selector:
+        text:
+
+swap_item:
+  name: Swap item
+  description: Swap a coffee line item on your subscription for another product variant.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID.
+      selector:
+        text:
+    subscription_id:
+      name: Subscription ID
+      description: Optional Smartrr subscription ID (defaults to primary subscription).
+      selector:
+        text:
+    line_item_id:
+      name: Line item ID
+      description: Smartrr subscription line item ID to replace.
+      required: true
+      selector:
+        text:
+    variant_id:
+      name: Variant ID
+      description: Numeric Shopify ProductVariant ID or GID.
+      required: true
+      selector:
+        text:
+    quantity:
+      name: Quantity
+      description: Quantity for the swapped item.
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    selling_plan_id:
+      name: Selling plan ID
+      description: Optional selling plan ID.
+      selector:
+        text:
+    skd_idx:
+      name: Schedule index
+      description: Optional schedule index for a single-delivery swap.
+      selector:
+        number:
+          min: 0
+          mode: box
