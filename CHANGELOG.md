@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 - 2026-12-30
+
+### Fixed
+- **Minor-unit pricing conversion:** Fixed Smartrr integer/string pence prices (e.g. `"2600"` → `£26.00`, `"3000"` → `£30.00`, `"89050"` → `£890.50`) across subscriptions, line items, and orders while preserving legacy decimal strings.
+- **Order history parsing:** Added support for real Smartrr `/orders-history` keys (`shopifyOrderLabel`, `orderProcessedDate`, `orderCurrency`, `totalNet`, `items[]`) so order numbers (e.g. `#115104`), dates, totals, and degas/ready-to-brew calculations populate accurately.
+- **Product title & roast type enrichment:** Added anonymous Shopify Storefront GraphQL enrichment (cached 6h) to resolve real product titles (e.g. `Single Origin Espresso Subscription`), `productType`, product images, retail price, and sibling variants for inline swaps.
+- **Hidden selling plans filtered:** Automatically hides internal `{{H}}` selling plans and flags the subscription's matching cadence group (`subscription_plans`).
+
+### Added
+- **3 new sensors (15 total):** `loyalty_points` (with redeemable rewards & estimated credit), `lifetime_spend` (with order count, spend this year & average order value), and `days_until_delivery` (with days until billing & skipped count).
+- **Richer entity attributes:** Subscriber savings, shipping method/price, coffee bag image URL, product link, and sibling variant options.
+- **Upgraded Lovelace card (`v1.1.0`):** Coffee bag thumbnail, subscriber savings & loyalty credit badges, inline **Reschedule**, **Frequency**, and **Swap variant** panels, plus a configurable **Recent Orders** list.
+- **Enhanced diagnostics redaction:** Redacts additional Smartrr customer/payment/address metadata fields (`inferredPhone`, `searchableTextParameters`, `maskedNumber`, `lastDigits`, `paymentMethodName`, `deliveryAddress`, `formatted`, coordinates).
+- **Companion MCP server (`v1.1.0`):** Synced all live Smartrr parsing fixes, Storefront GraphQL enrichment, `workshop_coffee_loyalty` tool, and lifetime stats in `workshop_coffee_status`.
+
 ## 1.0.0 - 2026-12-29
 
 - Initial public release of **Workshop Coffee for Home Assistant** (`workshop_coffee`).

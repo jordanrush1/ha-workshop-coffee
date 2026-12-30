@@ -15,7 +15,7 @@ Full-featured **Home Assistant custom integration (HACS / Marketplace)**, **inte
 - **Two authentication modes** (no merchant API key required):
   1. **Shopify Session Cookie *(recommended)*** — silently auto-renews the 10-day Smartrr portal HMAC signature whenever it is within 24 hours of expiry.
   2. **Portal Signature / `view-source:` HTML** — paste the source of `/pages/manage-subscriptions` (easy even from mobile Chrome) or manual `shopifyId` / `signature` / `exp`, with native HA Reauth prompts on expiry.
-- **12 Sensors:** Subscription status, next billing date, estimated dispatch date (next Mon–Fri working day), estimated Royal Mail 48h delivery date, current coffee, frequency, subscription price, latest order (with tracking number & URL), **degas / peak brew status** (7d espresso / 5d filter), active subscription count, total orders, and diagnostic portal signature expiry.
+- **15 Sensors:** Subscription status, next billing date, estimated dispatch date (next Mon–Fri working day), estimated Royal Mail 48h delivery date, days until delivery, current coffee (with Storefront title, bag image & swap variants), frequency, subscription price (with subscriber savings & shipping), latest order (with tracking number & URL), **degas / peak brew status** (7d espresso / 5d filter), active subscription count, total orders, loyalty points (with redeemable rewards & estimated credit), lifetime spend, and diagnostic portal signature expiry.
 - **4 Binary Sensors:** `subscription_active`, `subscription_paused`, `beans_ready_to_brew`, `delivery_upcoming_soon`.
 - **Live Calendar Entity:** Shows upcoming billing dates, estimated dispatch, estimated Royal Mail 48h arrivals, degas-ready milestone, skipped/paused cycles, and past orders.
 - **5 Action Buttons:** Refresh, Skip next delivery, Send now, Pause subscription, Resume subscription. *(Cancel is intentionally omitted to prevent accidental taps.)*
@@ -24,17 +24,17 @@ Full-featured **Home Assistant custom integration (HACS / Marketplace)**, **inte
 
 ### Custom Lovelace Card (`workshop-coffee-card`)
 Auto-registered with Home Assistant on startup (no manual resource setup needed):
-- Status badge, coffee name, frequency & price
+- Status badge, coffee bag thumbnail, coffee name, frequency, price, subscriber savings & loyalty credit badges
 - Next Charge → Est. Dispatch → Est. Arrival timeline
 - Degas / rest progress bar
 - Upcoming deliveries with inline **Skip / Unskip** controls
-- Latest order summary & Royal Mail tracking link
-- Inline-confirmed **Send now**, **Pause** (with optional resume date), **Resume**, **Refresh**, and **Open Portal** actions
+- Recent orders list & Royal Mail tracking links
+- Inline-confirmed **Send now**, **Reschedule**, **Frequency**, **Swap variant**, **Pause** (with optional resume date), **Resume**, **Refresh**, and **Open Portal** actions
 - Full visual configuration editor
 
 ### Companion Streamable HTTP MCP Server (`workshop-coffee-mcp`)
 Published to `ghcr.io/jordanrush1/ha-workshop-coffee:latest` on port `8105` (`/mcp` + `/health`):
-- Read tools for status, subscriptions, upcoming deliveries, order history, selling plans, degas window, and addresses.
+- Read tools for status, subscriptions, upcoming deliveries, order history, selling plans, loyalty points & rewards, degas window, and addresses.
 - Write tools for skip, unskip, pause, resume, send now, reschedule, change frequency, swap item, and runtime credential updates — **all defaulting to `confirm=False` dry-run previews**.
 - Optional bearer auth (`WORKSHOP_COFFEE_MCP_API_TOKEN`) and DNS rebinding protection (`WORKSHOP_COFFEE_MCP_ALLOWED_HOSTS`).
 
@@ -76,6 +76,7 @@ title: Workshop Coffee
 show_degas: true
 show_upcoming: true
 show_latest_order: true
+show_recent_orders: true
 show_actions: true
 max_upcoming: 4
 ```

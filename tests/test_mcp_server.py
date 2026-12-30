@@ -149,6 +149,25 @@ class TestMCPServer(unittest.TestCase):
         )
         self.assertTrue(called["downstream"])
 
+    def test_minor_units_and_loyalty_helpers(self) -> None:
+        self.assertEqual(CLIENT._minor_to_major("2600"), 26.0)
+        self.assertEqual(CLIENT._minor_to_major("12.50"), 12.5)
+        self.assertEqual(CLIENT._minor_to_major(89050), 890.5)
+        loyalty = CLIENT._parse_loyalty(
+            {
+                "status": "ENABLED",
+                "incentives": [
+                    {"id": "1", "costInPoints": 500, "priceRule": {"type": "fixed_amount", "value": "-5"}},
+                    {"id": "2", "costInPoints": 1000, "priceRule": {"type": "fixed_amount", "value": "-10"}},
+                ],
+            },
+            {"orgPoints": 2300},
+            currency="GBP",
+        )
+        self.assertEqual(loyalty["points"], 2300)
+        self.assertEqual(loyalty["estimated_credit_value"], 23.0)
+        self.assertEqual(loyalty["best_redeemable_reward"], "£10 off (1000 pts)")
+
 
 if __name__ == "__main__":
     unittest.main()

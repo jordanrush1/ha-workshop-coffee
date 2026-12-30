@@ -197,7 +197,138 @@ class TestApiAndParsing(unittest.TestCase):
         self.assertEqual(snap["degas"]["roast_profile"], "filter")
         self.assertEqual(snap["degas"]["state"], "peak")
         self.assertEqual(len(snap["available_plans"]), 1)
+        self.assertEqual(snap["available_plans"][0]["group_matches_subscription"], True)
         self.assertTrue(len(snap["calendar_events"]) > 0)
+
+    def test_live_smartrr_minor_units_orders_loyalty_and_catalog(self) -> None:
+        variant_gid = "gid://shopify/ProductVariant/46434593571110"
+        catalog = {
+            variant_gid: {
+                "variant_gid": variant_gid,
+                "variant_title": "500g / Whole Bean",
+                "product_title": "Single Origin Espresso Subscription",
+                "product_handle": "single-origin-espresso-subscription",
+                "product_type": "Espresso",
+                "product_url": "https://workshopcoffee.com/products/single-origin-espresso-subscription",
+                "image_url": "https://cdn.example/espresso.png",
+                "retail_price": 30.0,
+                "sibling_variants": [
+                    {"id": "gid://shopify/ProductVariant/1", "numeric_id": "1", "title": "250g / Whole Bean", "available": True, "price": 15.0, "currency": "GBP"},
+                    {"id": variant_gid, "numeric_id": "46434593571110", "title": "500g / Whole Bean", "available": True, "price": 30.0, "currency": "GBP"},
+                ],
+            }
+        }
+        ps = [
+            {
+                "id": "ps_live",
+                "shopifyId": "gid://shopify/SubscriptionContract/2002",
+                "purchaseStateStatus": "ACTIVE",
+                "currency": "GBP",
+                "sellingPlanId": "gid://shopify/SellingPlan/8527675686",
+                "totalEstimatedNet": "2600",
+                "totalShipping": "0",
+                "deliveryMethod": {"__typename": "SubscriptionDeliveryMethodShipping", "shippingOption": {"title": "Free Subscription Shipping"}},
+                "custRel": {
+                    "orgPoints": 9696,
+                    "totalOrderCount": 36,
+                    "totalSpent": "89050",
+                    "customerCurrency": "GBP",
+                },
+                "schedule": {
+                    "deliveryRRuleString": "DTSTART:20250120T060000Z\nRRULE:FREQ=WEEKLY;INTERVAL=2",
+                    "skips": [],
+                    "totalOrdersCount": 57,
+                },
+                "stLineItems": [
+                    {
+                        "id": "li_live",
+                        "priceAfterDiscounts": "2600",
+                        "basePrice": "2600",
+                        "quantity": 1,
+                        "isAddOn": False,
+                        "vnt": {
+                            "shopifyId": variant_gid,
+                            "purchasableVariantName": "500g / Whole Bean",
+                            "weight": 575,
+                            "presentmentPrices": [{"priceCountry": "GB", "priceCurrency": "GBP", "price": "3000"}],
+                        },
+                    }
+                ],
+            }
+        ]
+        orders = [
+            {
+                "id": "ord_live",
+                "shopifyOrderLabel": "#115104",
+                "orderProcessedDate": "2026-12-21T06:24:00.000Z",
+                "orderCurrency": "GBP",
+                "totalNet": "2600",
+                "financialStatus": "paid",
+                "fulfillmentStatus": "fulfilled",
+                "items": [{"quantity": 1, "vnt": {"shopifyId": variant_gid, "purchasableVariantName": "500g / Whole Bean"}}],
+                "trackingInfo": [{"trackingCompany": "Royal Mail", "trackingNumbers": ["TEST123GB"], "trackingUrls": ["https://track.example/TEST123GB"]}],
+            }
+        ]
+        configs = {
+            "sellingPlanGroups": [
+                {
+                    "name": "Subscribe & Save",
+                    "sellingPlans": [
+                        {"shopifyId": "8527642918", "name": "Delivered Every 1 Week"},
+                        {"shopifyId": "8527675686", "name": "Delivered Every 2 Weeks"},
+                        {"shopifyId": "8781103398", "name": "{{H}} weekly"},
+                    ],
+                },
+                {
+                    "name": "Gift Subscription",
+                    "sellingPlans": [{"shopifyId": "999", "name": "3 month gift"}],
+                },
+            ]
+        }
+        loyalty = {
+            "status": "ENABLED",
+            "incentives": [
+                {"id": "r1", "costInPoints": 500, "hidden": False, "subscriberOnly": False, "priceRule": {"type": "fixed_amount", "value": "-5"}},
+                {"id": "r2", "costInPoints": 1000, "hidden": False, "subscriberOnly": True, "priceRule": {"type": "fixed_amount", "value": "-10"}},
+                {"id": "r3", "costInPoints": 300, "hidden": False, "subscriberOnly": False, "priceRule": {"type": "percentage", "value": "-10"}},
+                {"id": "r4", "costInPoints": 100, "hidden": True, "subscriberOnly": False, "priceRule": {"type": "fixed_amount", "value": "-50"}},
+            ],
+        }
+        snap = MODELS.build_snapshot(
+            session_data={"customerRelationship": {"email": "test@example.com"}, "organization": {"name": "Workshop Coffee"}},
+            raw_purchase_states=ps,
+            raw_orders=orders,
+            raw_configs=configs,
+            raw_addresses=[],
+            raw_loyalty=loyalty,
+            variant_catalog=catalog,
+            credentials_info={"auth_mode": "cookie", "auto_renew": True},
+            today=date(2026, 12, 30),
+        )
+        sub = snap["primary_subscription"]
+        self.assertEqual(sub["summary_name"], "Single Origin Espresso Subscription (500g / Whole Bean)")
+        self.assertEqual(sub["price"], 26.0)
+        self.assertEqual(sub["retail_price"], 30.0)
+        self.assertEqual(sub["subscriber_savings"], 4.0)
+        self.assertEqual(sub["shipping_method"], "Free Subscription Shipping")
+        self.assertEqual(sub["primary_item"]["image_url"], "https://cdn.example/espresso.png")
+        self.assertEqual(len(sub["primary_item"]["sibling_variants"]), 2)
+        self.assertEqual(snap["latest_order"]["name"], "#115104")
+        self.assertEqual(snap["latest_order"]["order_date"], "2026-12-21")
+        self.assertEqual(snap["latest_order"]["total_price"], 26.0)
+        self.assertEqual(snap["latest_order"]["items"], ["Single Origin Espresso Subscription (500g / Whole Bean)"])
+        self.assertEqual(snap["degas"]["roast_profile"], "espresso")
+        self.assertEqual(snap["degas"]["state"], "peak")
+        self.assertTrue(snap["degas"]["ready_to_brew"])
+        self.assertEqual(snap["lifetime_orders"], 36)
+        self.assertEqual(snap["lifetime_spend"], 890.5)
+        self.assertEqual(snap["loyalty"]["points"], 9696)
+        self.assertEqual(snap["loyalty"]["estimated_credit_value"], 96.0)
+        self.assertEqual(len(snap["loyalty"]["available_rewards"]), 3)
+        self.assertEqual(snap["days_until_billing"], 5)
+        self.assertEqual(snap["days_until_delivery"], 8)
+        self.assertFalse(any("{{H}}" in p["name"] for p in snap["available_plans"]))
+        self.assertEqual(len(snap["subscription_plans"]), 2)
 
     def test_cookie_auto_renew_on_expired_auth(self) -> None:
         future_exp = int((time.time() + 86400 * 9) * 1000)

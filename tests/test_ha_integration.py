@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import importlib
 from pathlib import Path
@@ -104,6 +103,8 @@ def _install_ha_stubs() -> None:
     ws.async_response = lambda f: f
     ws.async_register_command = lambda hass, fn: None
 
+    from dataclasses import dataclass
+
     @dataclass(frozen=True, kw_only=True)
     class _BaseEntityDescription:
         key: str
@@ -165,6 +166,7 @@ def _load_ha_modules():
     pkg.__path__ = [str(Path(root) / "workshop_coffee")]
     pkg.WorkshopCoffeeConfigEntry = Any
     sys.modules["workshop_coffee"] = pkg
+    # Reload key submodules cleanly against stubs
     sensor_mod = importlib.import_module("workshop_coffee.sensor")
     bs_mod = importlib.import_module("workshop_coffee.binary_sensor")
     cal_mod = importlib.import_module("workshop_coffee.calendar")
@@ -221,6 +223,22 @@ SAMPLE_SNAPSHOT = {
     "next_estimated_delivery_date": "2027-01-15",
     "delivery_upcoming_soon": False,
     "total_orders": 3,
+    "lifetime_orders": 36,
+    "lifetime_spend": 890.5,
+    "orders_this_year": 21,
+    "spend_this_year": 546.0,
+    "average_order_value": 24.74,
+    "days_until_billing": 5,
+    "days_until_delivery": 8,
+    "skipped_upcoming_count": 0,
+    "loyalty": {
+        "enabled": True,
+        "points": 9696,
+        "currency": "GBP",
+        "estimated_credit_value": 96.0,
+        "best_redeemable_reward": "£10 off (1000 pts)",
+        "available_rewards": [],
+    },
     "primary_subscription": {
         "id": "ps_1",
         "summary_name": "Single Origin Espresso (250g)",
@@ -272,7 +290,10 @@ class TestHAIntegration(unittest.TestCase):
         self.assertEqual(values["subscription_price"], 12.5)
         self.assertEqual(values["degas_status"], "peak")
         self.assertEqual(values["active_subscriptions"], 1)
-        self.assertEqual(values["total_orders"], 3)
+        self.assertEqual(values["total_orders"], 36)
+        self.assertEqual(values["loyalty_points"], 9696)
+        self.assertEqual(values["lifetime_spend"], 890.5)
+        self.assertEqual(values["days_until_delivery"], 8)
         self.assertEqual(
             values["session_expires_at"],
             datetime(2027, 1, 8, 12, 0, tzinfo=timezone.utc),
