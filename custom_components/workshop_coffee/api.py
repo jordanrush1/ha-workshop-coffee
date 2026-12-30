@@ -444,21 +444,29 @@ class WorkshopCoffeeClient:
             return {}
 
     async def async_ensure_storefront_token(self) -> str | None:
-        """Fetch the public Shopify Storefront access token anonymously if needed."""
+        """Fetch the public Shopify Storefront access token from the portal HTML."""
         if self._storefront_token:
             return self._storefront_token
         url = f"{self.store_url}{self.portal_path}?country={self.country_code}"
+        headers = {
+            "Accept": "text/html,application/xhtml+xml",
+            "User-Agent": DEFAULT_USER_AGENT,
+        }
+        if self._cookie:
+            headers["Cookie"] = self._cookie
         session = await self._get_session()
         try:
             async with session.get(
                 url,
-                headers={
-                    "Accept": "text/html,application/xhtml+xml",
-                    "User-Agent": DEFAULT_USER_AGENT,
-                },
+                headers=headers,
                 allow_redirects=True,
             ) as resp:
                 if resp.status >= 400:
+                    _LOGGER.debug(
+                        "Storefront portal HTML returned HTTP %s (has_cookie=%s)",
+                        resp.status,
+                        bool(self._cookie),
+                    )
                     return None
                 body = await resp.text()
         except aiohttp.ClientError as err:
@@ -467,6 +475,8 @@ class WorkshopCoffeeClient:
         token = _extract_storefront_token(body)
         if token:
             self._storefront_token = token
+        else:
+            _LOGGER.debug("Storefront accessToken not found in portal HTML")
         return token
 
     async def async_fetch_variant_catalog(

@@ -585,12 +585,15 @@ class WorkshopCoffeeMCPClient:
         if not self._storefront_token:
             portal_path = s["portal_path"] if s["portal_path"].startswith("/") else f"/{s['portal_path']}"
             url = f"{s['store_url']}{portal_path}?country={s['country_code']}"
+            portal_headers = {"Accept": "text/html,application/xhtml+xml", "User-Agent": DEFAULT_USER_AGENT}
+            if s["cookie"]:
+                portal_headers["Cookie"] = s["cookie"]
             try:
                 if self._http_client is not None:
-                    r = await self._http_client.get(url, headers={"User-Agent": DEFAULT_USER_AGENT}, follow_redirects=True)
+                    r = await self._http_client.get(url, headers=portal_headers, follow_redirects=True)
                 else:
                     async with httpx.AsyncClient(timeout=20.0) as client:
-                        r = await client.get(url, headers={"User-Agent": DEFAULT_USER_AGENT}, follow_redirects=True)
+                        r = await client.get(url, headers=portal_headers, follow_redirects=True)
                 if r.status_code < 400:
                     self._storefront_token = _extract_storefront_token(r.text)
             except Exception:  # noqa: BLE001
