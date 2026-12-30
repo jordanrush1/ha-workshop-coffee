@@ -3,7 +3,7 @@
  * Custom element: <workshop-coffee-card>
  */
 
-const WC_VERSION = "1.0.0";
+const WC_VERSION = "1.1.0";
 
 function esc(value) {
   return String(value ?? "")
@@ -70,9 +70,11 @@ class WorkshopCoffeeCard extends HTMLElement {
     this._loading = false;
     this._busy = false;
     this._error = "";
-    this._confirmSendNow = false;
-    this._showPauseBox = false;
+    this._openPanel = ""; // "", "send", "pause", "reschedule", "frequency", "swap"
     this._pauseDate = "";
+    this._nextDate = "";
+    this._selectedPlan = "";
+    this._selectedVariant = "";
     this._lastFetchMs = 0;
   }
 
@@ -86,6 +88,7 @@ class WorkshopCoffeeCard extends HTMLElement {
       show_upcoming: true,
       show_degas: true,
       show_latest_order: true,
+      show_recent_orders: true,
       show_actions: true,
       max_upcoming: 4,
     };
@@ -97,6 +100,7 @@ class WorkshopCoffeeCard extends HTMLElement {
       show_upcoming: true,
       show_degas: true,
       show_latest_order: true,
+      show_recent_orders: true,
       show_actions: true,
       max_upcoming: 4,
       entry_id: "",
@@ -124,6 +128,18 @@ class WorkshopCoffeeCard extends HTMLElement {
       const res = await this._hass.callWS(msg);
       this._state = res;
       this._error = "";
+      const sub = res && res.primary_subscription;
+      if (sub) {
+        if (!this._nextDate && sub.next_billing_date) {
+          this._nextDate = sub.next_billing_date;
+        }
+        if (!this._selectedPlan && sub.selling_plan_id) {
+          this._selectedPlan = sub.selling_plan_id;
+        }
+        if (!this._selectedVariant && sub.primary_item && sub.primary_item.variant_gid) {
+          this._selectedVariant = sub.primary_item.variant_gid;
+        }
+      }
     } catch (err) {
       this._error = (err && err.message) || "Unable to load Workshop Coffee state.";
     } finally {
@@ -141,8 +157,7 @@ class WorkshopCoffeeCard extends HTMLElement {
       const payload = { ...data };
       if (this._config.entry_id) payload.entry_id = this._config.entry_id;
       await this._hass.callService("workshop_coffee", service, payload);
-      this._confirmSendNow = false;
-      this._showPauseBox = false;
+      this._openPanel = "";
       await new Promise((r) => setTimeout(r, 800));
       await this._fetchState(true);
     } catch (err) {
@@ -151,6 +166,11 @@ class WorkshopCoffeeCard extends HTMLElement {
       this._busy = false;
       this._render();
     }
+  }
+
+  _togglePanel(name) {
+    this._openPanel = this._openPanel === name ? "" : name;
+    this._render();
   }
 
   _bindEvents() {
@@ -162,17 +182,17 @@ class WorkshopCoffeeCard extends HTMLElement {
     };
 
     on("[data-action='refresh']", "click", () => this._callService("refresh_data"));
-    on("[data-action='toggle-send-now']", "click", () => {
-      this._confirmSendNow = !this._confirmSendNow;
-      this._showPauseBox = false;
+    on("[data-action='toggle-send-now']", "click", () => this._togglePanel("send"));
+    on("[data-action='toggle-pause']", "click", () => this._togglePanel("pause"));
+    on("[data-action='toggle-reschedule']", "click", () => this._togglePanel("reschedule"));
+    on("[data-action='toggle-frequency']", "click", () => this._togglePanel("frequency"));
+    on("[data-action='toggle-swap']", "click", () => this._togglePanel("swap"));
+    on("[data-action='close-panel']", "click", () => {
+      this._openPanel = "";
       this._render();
     });
+
     on("[data-action='confirm-send-now']", "click", () => this._callService("send_now"));
-    on("[data-action='toggle-pause']", "click", () => {
-      this._showPauseBox = !this._showPauseBox;
-      this._confirmSendNow = false;
-      this._render();
-    });
     on("[data-action='pause-date-input']", "input", (e) => {
       this._pauseDate = e.target.value;
     });
@@ -182,6 +202,39 @@ class WorkshopCoffeeCard extends HTMLElement {
       this._callService("pause_subscription", data);
     });
     on("[data-action='resume']", "click", () => this._callService("resume_subscription"));
+
+    on("[data-action='next-date-input']", "input", (e) => {
+      this._nextDate = e.target.value;
+    });
+    on("[data-action='confirm-reschedule']", "click", () => {
+      if (!this._nextDate) return;
+      this._callService("set_next_date", { next_date: this._nextDate });
+    });
+
+    on("[data-action='plan-select']", "change", (e) => {
+      this._selectedPlan = e.target.value;
+    });
+    on("[data-action='confirm-frequency']", "click", () => {
+      if (!this._selectedPlan) return;
+      this._callService("change_frequency", { selling_plan_id: this._selectedPlan });
+    });
+
+    on("[data-action='variant-select']", "change", (e) => {
+      this._selectedVariant = e.target.value;
+    });
+    on("[data-action='confirm-swap']", "click", () => {
+      const sub = this._state && this._state.primary_subscription;
+      const item = sub && sub.primary_item;
+      if (!sub || !item || !this._selectedVariant) return;
+      this._callService("swap_item", {
+        subscription_id: sub.id,
+        line_item_id: item.id,
+        variant_id: this._selectedVariant,
+        quantity: item.quantity || 1,
+        selling_plan_id: sub.selling_plan_id || undefined,
+      });
+    });
+
     on("[data-action='skip-date']", "click", (e) => {
       const btn = e.currentTarget;
       this._callService("skip_delivery", {
@@ -201,8 +254,15 @@ class WorkshopCoffeeCard extends HTMLElement {
   _render() {
     const st = this._state;
     const sub = st && st.primary_subscription;
+    const primaryItem = sub && sub.primary_item;
     const degas = st && st.degas;
-    const order = st && st.latest_order;
+    const loyalty = st && st.loyalty;
+    const orders = (st && st.orders) || [];
+    const latestOrder = st && st.latest_order;
+    const subPlans = (st && st.subscription_plans) || [];
+    const siblingVariants = ((primaryItem && primaryItem.sibling_variants) || []).filter(
+      (v) => v && v.available !== false
+    );
     const portalUrl = (st && st.portal_url) || "https://workshopcoffee.com/pages/manage-subscriptions";
     const status = (st && st.overall_status) || "loading";
     const maxUpcoming = Math.max(1, Number(this._config.max_upcoming || 4));
@@ -212,6 +272,17 @@ class WorkshopCoffeeCard extends HTMLElement {
       degas && degas.target_degas_days > 0 && degas.days_since_roast !== null
         ? Math.max(0, Math.min(100, Math.round((degas.days_since_roast / degas.target_degas_days) * 100)))
         : 0;
+    const showRecent = this._config.show_recent_orders !== false && orders.length > 0;
+    const recentOrders = showRecent ? orders.slice(0, 3) : [];
+    const hasSavings = sub && Number(sub.subscriber_savings || 0) > 0;
+    const hasLoyalty = loyalty && Number(loyalty.points || 0) > 0;
+    const loyaltyCredit =
+      hasLoyalty && Number(loyalty.estimated_credit_value || 0) > 0
+        ? ` · ${formatPrice(loyalty.estimated_credit_value, loyalty.currency)} credit`
+        : "";
+    const thumbUrl = primaryItem && primaryItem.image_url ? primaryItem.image_url : "";
+    const canChangeFreq = subPlans.length > 1;
+    const canSwap = siblingVariants.length > 1;
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -265,12 +336,47 @@ class WorkshopCoffeeCard extends HTMLElement {
         .badge.paused { background: #fef3d6; color: #8a5a00; }
         .badge.danger { background: #fce8e6; color: #a52714; }
         .badge.muted { background: var(--secondary-background-color, #efefef); color: var(--secondary-text-color, #555); }
+        .pill-row {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          margin-top: 6px;
+        }
+        .pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 0.73rem;
+          font-weight: 600;
+        }
+        .pill.save { background: #e6f4ea; color: #1b6b3a; }
+        .pill.loyalty { background: #f3e8fd; color: #6b21a8; }
         .hero {
           border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.08));
           border-radius: 10px;
           padding: 12px;
           margin-bottom: 12px;
           background: var(--secondary-background-color, rgba(127, 127, 127, 0.05));
+        }
+        .hero-top {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .thumb {
+          width: 58px;
+          height: 58px;
+          object-fit: cover;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.08));
+          background: var(--ha-card-background, #fff);
+          flex-shrink: 0;
+        }
+        .hero-info {
+          min-width: 0;
+          flex: 1;
         }
         .coffee-name {
           font-size: 1rem;
@@ -279,7 +385,7 @@ class WorkshopCoffeeCard extends HTMLElement {
         .meta {
           font-size: 0.84rem;
           color: var(--secondary-text-color, #6b6b6b);
-          margin-top: 4px;
+          margin-top: 3px;
         }
         .timeline {
           display: grid;
@@ -344,6 +450,12 @@ class WorkshopCoffeeCard extends HTMLElement {
         .row:last-child { border-bottom: none; }
         .row.skipped { opacity: 0.65; }
         .row.skipped .row-date { text-decoration: line-through; }
+        .row-right {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+        }
         .actions {
           display: flex;
           flex-wrap: wrap;
@@ -388,7 +500,8 @@ class WorkshopCoffeeCard extends HTMLElement {
           background: var(--secondary-background-color, rgba(127, 127, 127, 0.08));
           font-size: 0.82rem;
         }
-        .inline-box input[type="date"] {
+        .inline-box input[type="date"],
+        .inline-box select {
           padding: 4px 8px;
           border-radius: 6px;
           border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.2));
@@ -424,10 +537,34 @@ class WorkshopCoffeeCard extends HTMLElement {
           sub
             ? `
           <div class="hero">
-            <div class="coffee-name">${esc(sub.summary_name)}</div>
-            <div class="meta">
-              ${esc(formatPrice(sub.price, sub.currency))}
-              ${sub.unpause_date && isPaused ? ` · Resumes ${esc(formatDate(sub.unpause_date))}` : ""}
+            <div class="hero-top">
+              ${thumbUrl ? `<img class="thumb" src="${esc(thumbUrl)}" alt="${esc(sub.summary_name)}" />` : ""}
+              <div class="hero-info">
+                <div class="coffee-name">${esc(sub.summary_name)}</div>
+                <div class="meta">
+                  <strong>${esc(formatPrice(sub.price, sub.currency))}</strong>
+                  ${sub.shipping_method ? ` · ${esc(sub.shipping_method)}` : ""}
+                  ${sub.unpause_date && isPaused ? ` · Resumes ${esc(formatDate(sub.unpause_date))}` : ""}
+                </div>
+                ${
+                  hasSavings || hasLoyalty
+                    ? `
+                  <div class="pill-row">
+                    ${
+                      hasSavings
+                        ? `<span class="pill save">Save ${esc(formatPrice(sub.subscriber_savings, sub.currency))}</span>`
+                        : ""
+                    }
+                    ${
+                      hasLoyalty
+                        ? `<span class="pill loyalty">${esc(Number(loyalty.points).toLocaleString())} pts${esc(loyaltyCredit)}</span>`
+                        : ""
+                    }
+                  </div>
+                `
+                    : ""
+                }
+              </div>
             </div>
             <div class="timeline">
               <div class="step">
@@ -494,24 +631,50 @@ class WorkshopCoffeeCard extends HTMLElement {
         }
 
         ${
-          this._config.show_latest_order && order
+          showRecent
             ? `
+          <div class="section">
+            <div class="section-title">Recent Orders</div>
+            ${recentOrders
+              .map(
+                (o) => `
+              <div class="row">
+                <div>
+                  <strong>${esc(o.name)}</strong>
+                  <span class="meta"> · ${esc(formatDate(o.order_date))} · ${esc(o.fulfillment_status)}</span>
+                </div>
+                <div class="row-right">
+                  <span class="meta">${esc(formatPrice(o.total_price, o.currency))}</span>
+                  ${
+                    o.tracking_url
+                      ? `<a class="btn small" href="${esc(o.tracking_url)}" target="_blank" rel="noopener noreferrer">Track</a>`
+                      : ""
+                  }
+                </div>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        `
+            : this._config.show_latest_order && latestOrder
+              ? `
           <div class="section">
             <div class="section-title">Latest Order</div>
             <div class="row">
               <div>
-                <strong>${esc(order.name)}</strong>
-                <span class="meta"> · ${esc(formatDate(order.order_date))} · ${esc(order.fulfillment_status)}</span>
+                <strong>${esc(latestOrder.name)}</strong>
+                <span class="meta"> · ${esc(formatDate(latestOrder.order_date))} · ${esc(latestOrder.fulfillment_status)}</span>
               </div>
               ${
-                order.tracking_url
-                  ? `<a class="btn small" href="${esc(order.tracking_url)}" target="_blank" rel="noopener noreferrer">Track</a>`
-                  : `<span class="meta">${esc(formatPrice(order.total_price, order.currency))}</span>`
+                latestOrder.tracking_url
+                  ? `<a class="btn small" href="${esc(latestOrder.tracking_url)}" target="_blank" rel="noopener noreferrer">Track</a>`
+                  : `<span class="meta">${esc(formatPrice(latestOrder.total_price, latestOrder.currency))}</span>`
               }
             </div>
           </div>
         `
-            : ""
+              : ""
         }
 
         ${
@@ -523,6 +686,9 @@ class WorkshopCoffeeCard extends HTMLElement {
                 ? `<button class="primary" data-action="resume" ${this._busy ? "disabled" : ""}>Resume</button>`
                 : `
                 <button class="primary" data-action="toggle-send-now" ${this._busy || !sub ? "disabled" : ""}>Send now</button>
+                <button data-action="toggle-reschedule" ${this._busy || !sub ? "disabled" : ""}>Reschedule</button>
+                ${canChangeFreq ? `<button data-action="toggle-frequency" ${this._busy || !sub ? "disabled" : ""}>Frequency</button>` : ""}
+                ${canSwap ? `<button data-action="toggle-swap" ${this._busy || !sub ? "disabled" : ""}>Swap</button>` : ""}
                 <button data-action="toggle-pause" ${this._busy || !sub ? "disabled" : ""}>Pause</button>
               `
             }
@@ -530,23 +696,74 @@ class WorkshopCoffeeCard extends HTMLElement {
             <a class="btn" href="${esc(portalUrl)}" target="_blank" rel="noopener noreferrer">Portal</a>
           </div>
           ${
-            this._confirmSendNow
+            this._openPanel === "send"
               ? `
             <div class="inline-box">
               <span>Trigger an immediate roast &amp; charge now?</span>
               <button class="warn small" data-action="confirm-send-now" ${this._busy ? "disabled" : ""}>Confirm send</button>
-              <button class="small" data-action="toggle-send-now">Cancel</button>
+              <button class="small" data-action="close-panel">Cancel</button>
             </div>
           `
               : ""
           }
           ${
-            this._showPauseBox
+            this._openPanel === "pause"
               ? `
             <div class="inline-box">
               <label>Resume on (optional): <input type="date" data-action="pause-date-input" value="${esc(this._pauseDate)}" /></label>
               <button class="warn small" data-action="confirm-pause" ${this._busy ? "disabled" : ""}>Confirm pause</button>
-              <button class="small" data-action="toggle-pause">Cancel</button>
+              <button class="small" data-action="close-panel">Cancel</button>
+            </div>
+          `
+              : ""
+          }
+          ${
+            this._openPanel === "reschedule"
+              ? `
+            <div class="inline-box">
+              <label>Next billing date: <input type="date" data-action="next-date-input" value="${esc(this._nextDate)}" /></label>
+              <button class="warn small" data-action="confirm-reschedule" ${this._busy ? "disabled" : ""}>Update date</button>
+              <button class="small" data-action="close-panel">Cancel</button>
+            </div>
+          `
+              : ""
+          }
+          ${
+            this._openPanel === "frequency"
+              ? `
+            <div class="inline-box">
+              <label>Cadence:
+                <select data-action="plan-select">
+                  ${subPlans
+                    .map(
+                      (p) =>
+                        `<option value="${esc(p.gid)}" ${p.gid === this._selectedPlan ? "selected" : ""}>${esc(p.name)}</option>`
+                    )
+                    .join("")}
+                </select>
+              </label>
+              <button class="warn small" data-action="confirm-frequency" ${this._busy ? "disabled" : ""}>Update</button>
+              <button class="small" data-action="close-panel">Cancel</button>
+            </div>
+          `
+              : ""
+          }
+          ${
+            this._openPanel === "swap"
+              ? `
+            <div class="inline-box">
+              <label>Variant:
+                <select data-action="variant-select">
+                  ${siblingVariants
+                    .map(
+                      (v) =>
+                        `<option value="${esc(v.id)}" ${v.id === this._selectedVariant ? "selected" : ""}>${esc(v.title)}${v.price !== null && v.price !== undefined ? ` (${esc(formatPrice(v.price, v.currency))})` : ""}</option>`
+                    )
+                    .join("")}
+                </select>
+              </label>
+              <button class="warn small" data-action="confirm-swap" ${this._busy ? "disabled" : ""}>Swap</button>
+              <button class="small" data-action="close-panel">Cancel</button>
             </div>
           `
               : ""
@@ -560,7 +777,7 @@ class WorkshopCoffeeCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 5;
+    return 6;
   }
 }
 
@@ -604,6 +821,7 @@ class WorkshopCoffeeCardEditor extends HTMLElement {
         <label class="check"><input type="checkbox" id="show_degas" ${c.show_degas !== false ? "checked" : ""} /> Show degas / rest window</label>
         <label class="check"><input type="checkbox" id="show_upcoming" ${c.show_upcoming !== false ? "checked" : ""} /> Show upcoming deliveries</label>
         <label class="check"><input type="checkbox" id="show_latest_order" ${c.show_latest_order !== false ? "checked" : ""} /> Show latest order &amp; tracking</label>
+        <label class="check"><input type="checkbox" id="show_recent_orders" ${c.show_recent_orders !== false ? "checked" : ""} /> Show recent orders list</label>
         <label class="check"><input type="checkbox" id="show_actions" ${c.show_actions !== false ? "checked" : ""} /> Show action buttons</label>
       </div>
     `;
@@ -614,6 +832,7 @@ class WorkshopCoffeeCardEditor extends HTMLElement {
     q("show_degas").addEventListener("change", (e) => this._emit("show_degas", e.target.checked));
     q("show_upcoming").addEventListener("change", (e) => this._emit("show_upcoming", e.target.checked));
     q("show_latest_order").addEventListener("change", (e) => this._emit("show_latest_order", e.target.checked));
+    q("show_recent_orders").addEventListener("change", (e) => this._emit("show_recent_orders", e.target.checked));
     q("show_actions").addEventListener("change", (e) => this._emit("show_actions", e.target.checked));
   }
 }
@@ -630,7 +849,7 @@ if (!window.customCards.some((card) => card.type === "workshop-coffee-card")) {
   window.customCards.push({
     type: "workshop-coffee-card",
     name: "Workshop Coffee Card",
-    description: `Subscription overview, Royal Mail delivery timeline, degas window, and quick actions (v${WC_VERSION}).`,
+    description: `Subscription overview, Royal Mail delivery timeline, degas window, loyalty points, and quick actions (v${WC_VERSION}).`,
     preview: true,
   });
 }

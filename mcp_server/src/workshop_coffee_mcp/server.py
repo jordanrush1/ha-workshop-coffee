@@ -64,6 +64,8 @@ async def workshop_coffee_status() -> dict[str, Any]:
     try:
         subs = await client.get_subscriptions(horizon_days=30)
         degas = await client.get_degas_status()
+        loyalty = await client.get_loyalty()
+        stats = await client.get_lifetime_stats()
     except WorkshopCoffeeMCPAuthError as err:
         return {**status, "authenticated": False, "error": str(err)}
     return {
@@ -72,6 +74,9 @@ async def workshop_coffee_status() -> dict[str, Any]:
         "subscription_count": len(subs),
         "primary_subscription": subs[0] if subs else None,
         "degas": degas,
+        "loyalty": loyalty,
+        "lifetime_orders": stats.get("lifetime_orders"),
+        "lifetime_spend": stats.get("lifetime_spend"),
     }
 
 
@@ -120,6 +125,12 @@ async def workshop_coffee_available_plans() -> dict[str, Any]:
 async def workshop_coffee_degas_status(roast_profile: str = "auto") -> dict[str, Any]:
     """Return the degassing / peak brew window for the latest Workshop Coffee order."""
     return await client.get_degas_status(roast_profile=roast_profile)
+
+
+@mcp.tool()
+async def workshop_coffee_loyalty() -> dict[str, Any]:
+    """Return Smartrr loyalty points balance, redeemable rewards, and estimated credit value."""
+    return await client.get_loyalty()
 
 
 @mcp.tool()
