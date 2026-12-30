@@ -1,0 +1,30 @@
+name: Publish Release v1.1.0
+
+on:
+  push:
+    paths:
+      - ".github/workflows/publish-release-v1-1-0.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Delete self and publish v1.1.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/publish-release-v1-1-0.yml
+          git commit -m "chore: remove one-shot publish-release workflow"
+          git push origin main
+          gh release create v1.1.0 \
+            --verify-tag \
+            --title "v1.1.0 — Live Smartrr fixes, Storefront enrichment, loyalty & card upgrades" \
+            --notes-file CHANGELOG.md
