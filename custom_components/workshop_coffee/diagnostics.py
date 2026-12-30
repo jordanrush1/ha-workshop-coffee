@@ -32,6 +32,15 @@ TO_REDACT = {
     "tracking_urls",
     "addresses",
     "customer",
+    "inferredPhone",
+    "searchableTextParameters",
+    "maskedNumber",
+    "lastDigits",
+    "paymentMethodName",
+    "deliveryAddress",
+    "formatted",
+    "deliveryLatitude",
+    "deliveryLongitude",
 }
 
 

@@ -50,6 +50,11 @@ def _session(data: dict[str, Any]) -> dict[str, Any]:
     return session if isinstance(session, dict) else {}
 
 
+def _loyalty(data: dict[str, Any]) -> dict[str, Any]:
+    loyalty = data.get("loyalty")
+    return loyalty if isinstance(loyalty, dict) else {}
+
+
 SENSORS: tuple[WorkshopCoffeeSensorDescription, ...] = (
     WorkshopCoffeeSensorDescription(
         key="subscription_status",
@@ -111,6 +116,14 @@ SENSORS: tuple[WorkshopCoffeeSensorDescription, ...] = (
             "items": _primary(d).get("line_items") or [],
             "quantity": (_primary(d).get("primary_item") or {}).get("quantity"),
             "variant_title": (_primary(d).get("primary_item") or {}).get("variant_title"),
+            "product_title": (_primary(d).get("primary_item") or {}).get("product_title"),
+            "product_type": (_primary(d).get("primary_item") or {}).get("product_type"),
+            "product_url": (_primary(d).get("primary_item") or {}).get("product_url"),
+            "image_url": (_primary(d).get("primary_item") or {}).get("image_url"),
+            "retail_price": _primary(d).get("retail_price"),
+            "subscriber_savings": _primary(d).get("subscriber_savings"),
+            "weight_grams": (_primary(d).get("primary_item") or {}).get("weight_grams"),
+            "sibling_variants": (_primary(d).get("primary_item") or {}).get("sibling_variants") or [],
         },
     ),
     WorkshopCoffeeSensorDescription(
@@ -121,6 +134,7 @@ SENSORS: tuple[WorkshopCoffeeSensorDescription, ...] = (
         attrs_fn=lambda d: {
             "rrule": _primary(d).get("rrule"),
             "selling_plan_id": _primary(d).get("selling_plan_id"),
+            "subscription_plans": d.get("subscription_plans") or [],
             "available_plans": d.get("available_plans") or [],
         },
     ),
@@ -133,6 +147,10 @@ SENSORS: tuple[WorkshopCoffeeSensorDescription, ...] = (
         value_fn=lambda d: _primary(d).get("price"),
         attrs_fn=lambda d: {
             "currency": _primary(d).get("currency") or "GBP",
+            "retail_price": _primary(d).get("retail_price"),
+            "subscriber_savings": _primary(d).get("subscriber_savings"),
+            "shipping_price": _primary(d).get("shipping_price"),
+            "shipping_method": _primary(d).get("shipping_method"),
         },
     ),
     WorkshopCoffeeSensorDescription(
@@ -185,7 +203,57 @@ SENSORS: tuple[WorkshopCoffeeSensorDescription, ...] = (
         translation_key="total_orders",
         icon="mdi:package-check",
         state_class=SensorStateClass.TOTAL,
-        value_fn=lambda d: int(d.get("total_orders") or 0),
+        value_fn=lambda d: int(d.get("lifetime_orders") or d.get("total_orders") or 0),
+        attrs_fn=lambda d: {
+            "orders_this_year": int(d.get("orders_this_year") or 0),
+            "recent_orders_loaded": int(d.get("total_orders") or 0),
+        },
+    ),
+    WorkshopCoffeeSensorDescription(
+        key="loyalty_points",
+        translation_key="loyalty_points",
+        icon="mdi:star-circle-outline",
+        native_unit_of_measurement="pts",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda d: int(_loyalty(d).get("points") or 0),
+        attrs_fn=lambda d: {
+            "loyalty_enabled": bool(_loyalty(d).get("enabled", False)),
+            "estimated_credit_value": _loyalty(d).get("estimated_credit_value"),
+            "best_redeemable_reward": _loyalty(d).get("best_redeemable_reward"),
+            "available_rewards": _loyalty(d).get("available_rewards") or [],
+        },
+    ),
+    WorkshopCoffeeSensorDescription(
+        key="lifetime_spend",
+        translation_key="lifetime_spend",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-multiple",
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="GBP",
+        value_fn=lambda d: d.get("lifetime_spend"),
+        attrs_fn=lambda d: {
+            "lifetime_orders": int(d.get("lifetime_orders") or d.get("total_orders") or 0),
+            "orders_this_year": int(d.get("orders_this_year") or 0),
+            "spend_this_year": d.get("spend_this_year"),
+            "average_order_value": d.get("average_order_value"),
+            "subscriber_savings_per_delivery": _primary(d).get("subscriber_savings"),
+            "customer_since": (d.get("customer") or {}).get("customer_since"),
+        },
+    ),
+    WorkshopCoffeeSensorDescription(
+        key="days_until_delivery",
+        translation_key="days_until_delivery",
+        icon="mdi:calendar-today",
+        native_unit_of_measurement="d",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda d: d.get("days_until_delivery"),
+        attrs_fn=lambda d: {
+            "days_until_billing": d.get("days_until_billing"),
+            "next_billing_date": d.get("next_billing_date"),
+            "next_dispatch_date": d.get("next_dispatch_date"),
+            "next_estimated_delivery_date": d.get("next_estimated_delivery_date"),
+            "skipped_upcoming_count": int(d.get("skipped_upcoming_count") or 0),
+        },
     ),
     WorkshopCoffeeSensorDescription(
         key="session_expires_at",
@@ -242,9 +310,9 @@ class WorkshopCoffeeSensor(WorkshopCoffeeEntity, SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        if self.entity_description.key == "subscription_price":
+        if self.entity_description.key in {"subscription_price", "lifetime_spend"}:
             data = self.coordinator.data or {}
-            return str(_primary(data).get("currency") or "GBP")
+            return str(_primary(data).get("currency") or _loyalty(data).get("currency") or "GBP")
         return self.entity_description.native_unit_of_measurement
 
     @property

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "workshop_coffee"
 NAME = "Workshop Coffee"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 PLATFORMS = ["sensor", "binary_sensor", "calendar", "button"]
 
@@ -53,6 +53,8 @@ DEFAULT_DELIVERY_WORKING_DAYS = 2  # Royal Mail 48h
 DEFAULT_CALENDAR_HORIZON_DAYS = 90
 DEFAULT_RENEW_LEEWAY_SECONDS = 86400  # Renew 24h before 10-day signature expires
 DEFAULT_REQUEST_TIMEOUT = 25
+DEFAULT_STOREFRONT_API_VERSION = "2024-10"
+DEFAULT_CATALOG_CACHE_SECONDS = 21600  # 6 hours
 
 # Lovelace frontend asset serving
 CARD_URL_BASE = "/workshop_coffee_static"

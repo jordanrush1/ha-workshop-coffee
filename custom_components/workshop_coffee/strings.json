@@ -92,6 +92,9 @@
       "degas_status": { "name": "Degas status" },
       "active_subscriptions": { "name": "Active subscriptions" },
       "total_orders": { "name": "Total orders" },
+      "loyalty_points": { "name": "Loyalty points" },
+      "lifetime_spend": { "name": "Lifetime spend" },
+      "days_until_delivery": { "name": "Days until delivery" },
       "session_expires_at": { "name": "Portal signature expires" }
     },
     "binary_sensor": {
