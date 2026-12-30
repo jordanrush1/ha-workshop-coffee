@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "workshop_coffee"
 NAME = "Workshop Coffee"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 PLATFORMS = ["sensor", "binary_sensor", "calendar", "button"]
 

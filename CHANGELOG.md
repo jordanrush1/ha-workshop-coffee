@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 - 2026-12-30
+
+### Fixed
+- **Storefront product enrichment with session cookie:** Include the Shopify `Cookie` header when fetching `/pages/manage-subscriptions` to extract the public Storefront `accessToken`, preventing Cloudflare HTTP 403 rejections over HTTP/1.1. This enables real product titles (e.g. `Single Origin Espresso Subscription`), `productType`, bag thumbnails, and sibling variant swap options inside Home Assistant and the companion MCP server.
+- **Improved debug logging:** Log non-2xx responses and missing Storefront access tokens in `async_ensure_storefront_token()`.
+
 ## 1.1.0 - 2026-12-30
 
 ### Fixed
