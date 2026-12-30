@@ -24,6 +24,32 @@ def _safe_float(value: Any) -> float | None:
         return None
 
 
+def _minor_to_major(value: Any) -> float | None:
+    """Convert Smartrr minor-unit prices (e.g. '2600' pence) to major units (26.0).
+
+    Decimal strings like '12.50' or floats are already in major units and kept as-is.
+    """
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    if isinstance(value, float):
+        return round(value, 2)
+    if isinstance(value, int):
+        return round(value / 100.0, 2)
+    text = str(value).strip()
+    if not text:
+        return None
+    if "." in text:
+        return _safe_float(text)
+    try:
+        return round(int(text) / 100.0, 2)
+    except (TypeError, ValueError):
+        return _safe_float(text)
+
+
+def _currency_symbol(currency: str) -> str:
+    return {"GBP": "£", "USD": "$", "EUR": "€"}.get(currency.upper(), f"{currency.upper()} ")
+
+
 def _extract_numeric_id(value: Any) -> str | None:
     if value is None:
         return None
@@ -61,57 +87,91 @@ def _pick_price(vnt: dict[str, Any], currency: str | None, country: str | None) 
                     and item.get("priceCountry") == country
                     and item.get("priceCurrency") == currency
                 ):
-                    p = _safe_float(item.get("price"))
+                    p = _minor_to_major(item.get("price"))
                     if p is not None:
                         return p
         if currency:
             for item in presentment:
                 if isinstance(item, dict) and item.get("priceCurrency") == currency:
-                    p = _safe_float(item.get("price"))
+                    p = _minor_to_major(item.get("price"))
                     if p is not None:
                         return p
         first = presentment[0]
         if isinstance(first, dict):
-            p = _safe_float(first.get("price"))
+            p = _minor_to_major(first.get("price"))
             if p is not None:
                 return p
-    return _safe_float(vnt.get("price"))
+    return _minor_to_major(vnt.get("price"))
 
 
-def parse_line_item(raw: dict[str, Any], currency: str | None, country: str | None) -> dict[str, Any]:
-    """Normalize a Smartrr stLineItem."""
+def parse_line_item(
+    raw: dict[str, Any],
+    currency: str | None,
+    country: str | None,
+    variant_catalog: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Normalize a Smartrr stLineItem with optional Storefront catalog enrichment."""
     vnt = raw.get("vnt") if isinstance(raw.get("vnt"), dict) else {}
+    variant_gid = str(vnt.get("shopifyId") or raw.get("variantId") or "")
+    cat_key = normalize_variant_gid(variant_gid) if variant_gid else ""
+    cat = (variant_catalog or {}).get(cat_key) or (variant_catalog or {}).get(variant_gid) or {}
+
     product_title = (
         raw.get("title")
         or raw.get("purchasableName")
         or vnt.get("purchasableName")
+        or cat.get("product_title")
         or vnt.get("title")
         or "Workshop Coffee"
     )
     variant_title = (
         raw.get("variantTitle")
         or vnt.get("purchasableVariantName")
-        or vnt.get("title")
+        or cat.get("variant_title")
         or ""
     )
     if variant_title == "Default Title":
         variant_title = ""
     quantity = int(raw.get("quantity") or 1)
-    unit_price = _safe_float(raw.get("price"))
+
+    pricing_policy = raw.get("pricingPolicy") if isinstance(raw.get("pricingPolicy"), dict) else {}
+    pp_base = pricing_policy.get("basePrice") if isinstance(pricing_policy.get("basePrice"), dict) else {}
+
+    unit_price = _minor_to_major(raw.get("priceAfterDiscounts"))
+    if unit_price is None:
+        unit_price = _minor_to_major(raw.get("basePrice"))
+    if unit_price is None:
+        unit_price = _safe_float(pp_base.get("amount"))
+    if unit_price is None:
+        unit_price = _minor_to_major(raw.get("price"))
     if unit_price is None:
         unit_price = _pick_price(vnt, currency, country)
+    if unit_price is None:
+        unit_price = _safe_float(cat.get("retail_price"))
+
+    retail_price = _safe_float(cat.get("retail_price"))
+    if retail_price is None:
+        retail_price = _pick_price(vnt, currency, country)
+
     total_price = round(unit_price * quantity, 2) if unit_price is not None else None
 
     return {
         "id": str(raw.get("id") or ""),
-        "shopify_variant_id": _extract_numeric_id(vnt.get("shopifyId") or raw.get("variantId")),
-        "variant_gid": str(vnt.get("shopifyId") or raw.get("variantId") or ""),
+        "shopify_variant_id": _extract_numeric_id(variant_gid),
+        "variant_gid": variant_gid,
         "product_title": str(product_title),
         "variant_title": str(variant_title),
+        "product_type": str(cat.get("product_type") or ""),
+        "product_handle": str(cat.get("product_handle") or ""),
+        "product_url": str(cat.get("product_url") or ""),
+        "image_url": str(cat.get("image_url") or ""),
         "display_name": f"{product_title} ({variant_title})" if variant_title else str(product_title),
         "quantity": quantity,
         "unit_price": unit_price,
         "total_price": total_price,
+        "retail_price": retail_price,
+        "weight_grams": vnt.get("weight"),
+        "sibling_variants": cat.get("sibling_variants") or [],
         "is_add_on": bool(raw.get("isAddOn", False)),
         "selling_plan_id": str(raw.get("sellingPlanId") or ""),
         "selling_plan_name": str(raw.get("sellingPlanName") or ""),
@@ -126,6 +186,7 @@ def parse_purchase_state(
     delivery_working_days: int = 2,
     horizon_days: int = 90,
     today: date | None = None,
+    variant_catalog: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Normalize a Smartrr PurchaseState object."""
     sub_id = str(raw.get("id") or "")
@@ -137,18 +198,36 @@ def parse_purchase_state(
 
     line_items_raw = raw.get("stLineItems") if isinstance(raw.get("stLineItems"), list) else []
     line_items = [
-        parse_line_item(item, currency, country_code)
+        parse_line_item(item, currency, country_code, variant_catalog=variant_catalog)
         for item in line_items_raw
         if isinstance(item, dict) and not item.get("deletedAt")
     ]
     primary_item = next((i for i in line_items if not i["is_add_on"]), line_items[0] if line_items else None)
 
-    price_total = 0.0
-    has_price = False
+    price_total = _minor_to_major(raw.get("totalEstimatedNet"))
+    if price_total is None:
+        price_total = _minor_to_major(raw.get("totalLineItemsAfterDiscount"))
+    if price_total is None:
+        running = 0.0
+        has_price = False
+        for item in line_items:
+            if item["total_price"] is not None:
+                running += item["total_price"]
+                has_price = True
+        price_total = round(running, 2) if has_price else None
+
+    retail_running = 0.0
+    has_retail = False
     for item in line_items:
-        if item["total_price"] is not None:
-            price_total += item["total_price"]
-            has_price = True
+        if item.get("retail_price") is not None:
+            retail_running += float(item["retail_price"]) * int(item.get("quantity") or 1)
+            has_retail = True
+    retail_total = round(retail_running, 2) if has_retail else None
+    subscriber_savings = (
+        round(max(0.0, retail_total - price_total), 2)
+        if retail_total is not None and price_total is not None
+        else None
+    )
 
     sched = project_subscription_schedule(
         raw.get("schedule") if isinstance(raw.get("schedule"), dict) else None,
@@ -160,7 +239,13 @@ def parse_purchase_state(
     )
 
     delivery_method = raw.get("deliveryMethod") if isinstance(raw.get("deliveryMethod"), dict) else {}
+    shipping_option = (
+        delivery_method.get("shippingOption")
+        if isinstance(delivery_method.get("shippingOption"), dict)
+        else {}
+    )
     shipping_address = raw.get("shippingAddress") if isinstance(raw.get("shippingAddress"), dict) else {}
+    sub_props = raw.get("subProperties") if isinstance(raw.get("subProperties"), dict) else {}
     summary_name = primary_item["display_name"] if primary_item else f"Subscription {sub_id[:8]}"
 
     return {
@@ -168,7 +253,12 @@ def parse_purchase_state(
         "shopify_contract_id": shopify_id,
         "status": status,
         "currency": currency,
-        "price": round(price_total, 2) if has_price else None,
+        "price": round(price_total, 2) if price_total is not None else None,
+        "retail_price": retail_total,
+        "subscriber_savings": subscriber_savings,
+        "shipping_price": _minor_to_major(raw.get("totalShipping")),
+        "shipping_method": str(shipping_option.get("title") or ""),
+        "last_billed_at": sub_props.get("lastBilledAt"),
         "pause_reason": raw.get("pauseReason"),
         "unpause_date": unpause_d.isoformat() if unpause_d else None,
         "selling_plan_id": str(raw.get("sellingPlanId") or ""),
@@ -191,11 +281,25 @@ def parse_purchase_state(
     }
 
 
-def parse_order(raw: dict[str, Any]) -> dict[str, Any]:
+def parse_order(
+    raw: dict[str, Any],
+    variant_catalog: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Normalize a Smartrr order / orders-history entry."""
     order_id = str(raw.get("id") or raw.get("shopifyId") or "")
-    name = str(raw.get("name") or raw.get("orderName") or order_id)
-    created_raw = raw.get("createdAt") or raw.get("processedAt") or raw.get("created_at")
+    name = str(
+        raw.get("shopifyOrderLabel")
+        or raw.get("name")
+        or raw.get("orderName")
+        or order_id
+    )
+    created_raw = (
+        raw.get("orderProcessedDate")
+        or raw.get("createdDate")
+        or raw.get("createdAt")
+        or raw.get("processedAt")
+        or raw.get("created_at")
+    )
     order_date = parse_iso_date(created_raw)
 
     tracking_info = raw.get("trackingInfo") if isinstance(raw.get("trackingInfo"), list) else []
@@ -214,26 +318,63 @@ def parse_order(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(urls, list):
             tracking_urls.extend(str(u) for u in urls if u)
 
-    line_items_raw = raw.get("lineItems") or raw.get("orderLineItems") or raw.get("line_items") or []
+    line_items_raw = (
+        raw.get("items")
+        or raw.get("lineItems")
+        or raw.get("orderLineItems")
+        or raw.get("line_items")
+        or []
+    )
     items: list[str] = []
+    roast_types: list[str] = []
     if isinstance(line_items_raw, list):
         for li in line_items_raw:
-            if isinstance(li, dict):
-                title = li.get("title") or li.get("name")
-                variant = li.get("variantTitle") or li.get("variant_title")
-                qty = li.get("quantity")
-                if title:
-                    label = f"{title} ({variant})" if variant and variant != "Default Title" else str(title)
-                    items.append(f"{qty}x {label}" if qty and int(qty) > 1 else label)
+            if not isinstance(li, dict):
+                continue
+            vnt = li.get("vnt") if isinstance(li.get("vnt"), dict) else {}
+            variant_gid = str(vnt.get("shopifyId") or li.get("variantId") or "")
+            cat_key = normalize_variant_gid(variant_gid) if variant_gid else ""
+            cat = (variant_catalog or {}).get(cat_key) or (variant_catalog or {}).get(variant_gid) or {}
+            title = li.get("title") or li.get("name") or cat.get("product_title") or ""
+            variant = (
+                li.get("variantTitle")
+                or li.get("variant_title")
+                or vnt.get("purchasableVariantName")
+                or cat.get("variant_title")
+                or ""
+            )
+            qty = int(li.get("quantity") or 1)
+            if cat.get("product_type"):
+                roast_types.append(str(cat["product_type"]))
+            if not title and variant:
+                title = "Workshop Coffee"
+            if title:
+                label = (
+                    f"{title} ({variant})"
+                    if variant and variant != "Default Title"
+                    else str(title)
+                )
+                items.append(f"{qty}x {label}" if qty > 1 else label)
 
-    total_raw = raw.get("totalPrice") or raw.get("total_price") or raw.get("currentTotalPrice")
-    total_price: float | None = None
-    currency = str(raw.get("currencyCode") or raw.get("currency") or "GBP").upper()
-    if isinstance(total_raw, dict):
-        total_price = _safe_float(total_raw.get("amount"))
-        currency = str(total_raw.get("currencyCode") or currency).upper()
-    else:
-        total_price = _safe_float(total_raw)
+    currency = str(
+        raw.get("orderCurrency")
+        or raw.get("currencyCode")
+        or raw.get("currency")
+        or "GBP"
+    ).upper()
+
+    total_price = _minor_to_major(raw.get("totalNet"))
+    if total_price is None:
+        total_price = _minor_to_major(raw.get("totalLineItemsAfterDiscount"))
+    if total_price is None:
+        total_price = _minor_to_major(raw.get("totalFromLineItems"))
+    if total_price is None:
+        total_raw = raw.get("totalPrice") or raw.get("total_price") or raw.get("currentTotalPrice")
+        if isinstance(total_raw, dict):
+            total_price = _safe_float(total_raw.get("amount"))
+            currency = str(total_raw.get("currencyCode") or currency).upper()
+        else:
+            total_price = _minor_to_major(total_raw)
 
     return {
         "id": order_id,
@@ -245,6 +386,7 @@ def parse_order(raw: dict[str, Any]) -> dict[str, Any]:
         "total_price": total_price,
         "currency": currency,
         "items": items,
+        "roast_types": roast_types,
         "tracking_company": tracking_company,
         "tracking_numbers": tracking_numbers,
         "tracking_urls": tracking_urls,
@@ -253,8 +395,11 @@ def parse_order(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_available_plans(configs_payload: Any) -> list[dict[str, Any]]:
-    """Extract selling plans / frequencies from Smartrr /get-all-configs payload."""
+def parse_available_plans(
+    configs_payload: Any,
+    current_selling_plan_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Extract non-hidden selling plans / frequencies from Smartrr /get-all-configs."""
     plans: list[dict[str, Any]] = []
     if not isinstance(configs_payload, dict):
         return plans
@@ -268,6 +413,9 @@ def parse_available_plans(configs_payload: Any) -> list[dict[str, Any]]:
     if not isinstance(raw_groups, list):
         return plans
 
+    current_gid = normalize_selling_plan_gid(current_selling_plan_id) if current_selling_plan_id else None
+    parsed_groups: list[tuple[str, bool, list[dict[str, Any]]]] = []
+
     for group in raw_groups:
         if not isinstance(group, dict):
             continue
@@ -275,21 +423,110 @@ def parse_available_plans(configs_payload: Any) -> list[dict[str, Any]]:
         sp_list = group.get("sellingPlans") or group.get("selling_plans") or []
         if not isinstance(sp_list, list) and ("id" in group or "shopifyId" in group):
             sp_list = [group]
+        group_plans: list[dict[str, Any]] = []
+        has_current = False
         for sp in sp_list:
             if not isinstance(sp, dict):
                 continue
             sp_id = str(sp.get("shopifyId") or sp.get("id") or "")
             if not sp_id:
                 continue
-            plans.append(
+            name = str(sp.get("name") or sp.get("displayLabel") or sp.get("label") or sp_id).strip()
+            if "{{h}}" in name.lower():
+                continue
+            gid = normalize_selling_plan_gid(sp_id)
+            if current_gid and gid == current_gid:
+                has_current = True
+            group_plans.append(
                 {
                     "id": sp_id,
-                    "gid": normalize_selling_plan_gid(sp_id),
-                    "name": str(sp.get("name") or sp.get("displayLabel") or sp.get("label") or sp_id),
+                    "gid": gid,
+                    "name": name,
                     "group": group_name,
                 }
             )
+        if group_plans:
+            parsed_groups.append((group_name, has_current, group_plans))
+
+    any_matched = any(flag for _, flag, _ in parsed_groups)
+    fallback_picked = False
+    for group_name, has_current, group_plans in parsed_groups:
+        matches = has_current
+        if not any_matched and not fallback_picked:
+            lower_name = group_name.lower()
+            if "gift" not in lower_name and "free" not in lower_name:
+                matches = True
+                fallback_picked = True
+        for p in group_plans:
+            plans.append({**p, "group_matches_subscription": matches})
     return plans
+
+
+def parse_loyalty(
+    raw_loyalty: dict[str, Any] | None,
+    cust_rel: dict[str, Any] | None,
+    currency: str = "GBP",
+) -> dict[str, Any]:
+    """Normalize Smartrr loyalty points balance and redeemable rewards."""
+    loyalty_obj = raw_loyalty if isinstance(raw_loyalty, dict) else {}
+    cust = cust_rel if isinstance(cust_rel, dict) else {}
+    enabled = str(loyalty_obj.get("status") or "").upper() == "ENABLED"
+    try:
+        points = int(cust.get("orgPoints") or 0)
+    except (TypeError, ValueError):
+        points = 0
+
+    sym = _currency_symbol(currency)
+    rewards: list[dict[str, Any]] = []
+    best_ratio = 0.0
+    for inc in loyalty_obj.get("incentives") or []:
+        if not isinstance(inc, dict) or inc.get("hidden"):
+            continue
+        cost = int(inc.get("costInPoints") or 0)
+        rule = inc.get("priceRule") if isinstance(inc.get("priceRule"), dict) else {}
+        r_type = str(rule.get("type") or "").lower()
+        try:
+            raw_val = abs(float(rule.get("value") or 0))
+        except (TypeError, ValueError):
+            raw_val = 0.0
+        if cost <= 0:
+            continue
+        if r_type == "fixed_amount":
+            val_str = f"{raw_val:g}"
+            label = f"{sym}{val_str} off ({cost} pts)"
+            ratio = raw_val / cost
+            if ratio > best_ratio:
+                best_ratio = ratio
+        elif r_type == "percentage":
+            val_str = f"{raw_val:g}"
+            label = f"{val_str}% off ({cost} pts)"
+        else:
+            label = f"Reward ({cost} pts)"
+        rewards.append(
+            {
+                "id": str(inc.get("id") or ""),
+                "cost_points": cost,
+                "type": r_type,
+                "value": raw_val,
+                "subscriber_only": bool(inc.get("subscriberOnly", False)),
+                "can_redeem": points >= cost,
+                "label": label,
+            }
+        )
+
+    rewards.sort(key=lambda r: r["cost_points"])
+    redeemable = [r for r in rewards if r["can_redeem"]]
+    best_redeemable = redeemable[-1]["label"] if redeemable else None
+    estimated_credit = float(int(points * best_ratio)) if best_ratio > 0 and points > 0 else 0.0
+
+    return {
+        "enabled": enabled or bool(points > 0),
+        "points": points,
+        "currency": currency,
+        "estimated_credit_value": round(estimated_credit, 2),
+        "best_redeemable_reward": best_redeemable,
+        "available_rewards": rewards,
+    }
 
 
 def build_calendar_events(
@@ -413,6 +650,8 @@ def build_snapshot(
     raw_configs: Any,
     raw_addresses: list[dict[str, Any]],
     credentials_info: dict[str, Any],
+    raw_loyalty: dict[str, Any] | None = None,
+    variant_catalog: dict[str, dict[str, Any]] | None = None,
     country_code: str = "GB",
     roast_profile_override: str = "auto",
     espresso_degas_days: int = 7,
@@ -430,6 +669,7 @@ def build_snapshot(
             delivery_working_days=delivery_working_days,
             horizon_days=horizon_days,
             today=ref_today,
+            variant_catalog=variant_catalog,
         )
         for ps in raw_purchase_states
         if isinstance(ps, dict)
@@ -444,7 +684,7 @@ def build_snapshot(
         )
     )
 
-    orders = [parse_order(o) for o in raw_orders if isinstance(o, dict)]
+    orders = [parse_order(o, variant_catalog=variant_catalog) for o in raw_orders if isinstance(o, dict)]
     orders.sort(key=lambda o: o.get("order_date") or "", reverse=True)
     latest_order = orders[0] if orders else None
 
@@ -464,14 +704,19 @@ def build_snapshot(
 
     # Degas calculation using latest order dispatch date (fallback: order date + 1 working day)
     roast_date: date | None = None
-    profile_hint = ""
+    hint_parts: list[str] = []
     if latest_order:
         roast_date = parse_iso_date(latest_order.get("roast_dispatch_date") or latest_order.get("order_date"))
-        profile_hint = " ".join(latest_order.get("items") or [])
-    if not profile_hint and primary_sub:
-        profile_hint = primary_sub.get("summary_name") or ""
+        hint_parts.extend(latest_order.get("roast_types") or [])
+        hint_parts.extend(latest_order.get("items") or [])
+    if primary_sub:
+        p_item = primary_sub.get("primary_item") or {}
+        if p_item.get("product_type"):
+            hint_parts.append(str(p_item["product_type"]))
+        if not hint_parts:
+            hint_parts.append(primary_sub.get("summary_name") or "")
 
-    roast_profile = detect_roast_profile(profile_hint, roast_profile_override)
+    roast_profile = detect_roast_profile(" ".join(hint_parts), roast_profile_override)
     degas_info = compute_degas_status(
         roast_date=roast_date,
         roast_profile=roast_profile,
@@ -485,11 +730,11 @@ def build_snapshot(
     next_billing_date = primary_sub.get("next_billing_date") if primary_sub else None
     next_dispatch_date = primary_sub.get("next_dispatch_date") if primary_sub else None
     next_delivery_date = primary_sub.get("next_estimated_delivery_date") if primary_sub else None
-    delivery_upcoming_soon = False
-    if next_delivery_date:
-        nd = parse_iso_date(next_delivery_date)
-        if nd is not None and 0 <= (nd - ref_today).days <= 2:
-            delivery_upcoming_soon = True
+    nb_parsed = parse_iso_date(next_billing_date)
+    nd_parsed = parse_iso_date(next_delivery_date)
+    days_until_billing = (nb_parsed - ref_today).days if nb_parsed is not None else None
+    days_until_delivery = (nd_parsed - ref_today).days if nd_parsed is not None else None
+    delivery_upcoming_soon = bool(days_until_delivery is not None and 0 <= days_until_delivery <= 2)
 
     # Aggregate upcoming deliveries (cross-subscription)
     all_upcoming: list[dict[str, Any]] = []
@@ -505,19 +750,53 @@ def build_snapshot(
                 }
             )
     all_upcoming.sort(key=lambda x: x["billing_date"])
+    skipped_upcoming_count = sum(1 for occ in all_upcoming if occ.get("status") == "skipped")
 
     calendar_events = build_calendar_events(subscriptions, orders, degas_info)
-    available_plans = parse_available_plans(raw_configs)
+    current_plan_id = primary_sub.get("selling_plan_id") if primary_sub else None
+    available_plans = parse_available_plans(raw_configs, current_selling_plan_id=current_plan_id)
+    subscription_plans = [p for p in available_plans if p.get("group_matches_subscription")]
 
-    cust_rel = (session_data or {}).get("customerRelationship") if isinstance(session_data, dict) else {}
+    # Merge customerRelationship from session and purchaseState[0].custRel
+    sess_cust = (session_data or {}).get("customerRelationship") if isinstance(session_data, dict) else {}
+    ps_cust = (
+        raw_purchase_states[0].get("custRel")
+        if raw_purchase_states and isinstance(raw_purchase_states[0], dict)
+        and isinstance(raw_purchase_states[0].get("custRel"), dict)
+        else {}
+    )
+    cust_rel: dict[str, Any] = {
+        **(sess_cust if isinstance(sess_cust, dict) else {}),
+        **ps_cust,
+    }
     org = (session_data or {}).get("organization") if isinstance(session_data, dict) else {}
+    currency = (primary_sub.get("currency") if primary_sub else None) or str(cust_rel.get("customerCurrency") or "GBP").upper()
+
     customer_info = {
-        "email": cust_rel.get("email") if isinstance(cust_rel, dict) else None,
-        "first_name": cust_rel.get("firstName") if isinstance(cust_rel, dict) else None,
-        "last_name": cust_rel.get("lastName") if isinstance(cust_rel, dict) else None,
-        "customer_since": cust_rel.get("createdAt") if isinstance(cust_rel, dict) else None,
+        "email": cust_rel.get("email"),
+        "first_name": cust_rel.get("firstName"),
+        "last_name": cust_rel.get("lastName"),
+        "customer_since": cust_rel.get("createdAt") or cust_rel.get("createdDate"),
         "shop_name": org.get("name") if isinstance(org, dict) else "Workshop Coffee",
     }
+
+    # Loyalty & spend analytics
+    loyalty = parse_loyalty(raw_loyalty, cust_rel, currency=currency)
+    lifetime_orders = max(
+        int(cust_rel.get("totalOrderCount") or cust_rel.get("orderCount") or 0),
+        len(orders),
+    )
+    lifetime_spend = _minor_to_major(cust_rel.get("totalSpent"))
+    year_prefix = f"{ref_today.year}-"
+    orders_this_year_list = [o for o in orders if (o.get("order_date") or "").startswith(year_prefix)]
+    orders_this_year = len(orders_this_year_list)
+    spend_this_year_vals = [float(o["total_price"]) for o in orders_this_year_list if o.get("total_price") is not None]
+    spend_this_year = round(sum(spend_this_year_vals), 2) if spend_this_year_vals else 0.0
+    if lifetime_spend is not None and lifetime_orders > 0:
+        average_order_value = round(lifetime_spend / lifetime_orders, 2)
+    else:
+        priced = [float(o["total_price"]) for o in orders if o.get("total_price") is not None]
+        average_order_value = round(sum(priced) / len(priced), 2) if priced else None
 
     # Note: latest order expected arrival fallback
     expected_latest_arrival = None
@@ -536,14 +815,24 @@ def build_snapshot(
         "next_billing_date": next_billing_date,
         "next_dispatch_date": next_dispatch_date,
         "next_estimated_delivery_date": next_delivery_date,
+        "days_until_billing": days_until_billing,
+        "days_until_delivery": days_until_delivery,
         "delivery_upcoming_soon": delivery_upcoming_soon,
+        "skipped_upcoming_count": skipped_upcoming_count,
         "upcoming_deliveries": all_upcoming,
         "orders": orders,
         "latest_order": latest_order,
         "latest_order_expected_arrival": expected_latest_arrival,
         "total_orders": len(orders),
+        "lifetime_orders": lifetime_orders,
+        "lifetime_spend": lifetime_spend,
+        "orders_this_year": orders_this_year,
+        "spend_this_year": spend_this_year,
+        "average_order_value": average_order_value,
+        "loyalty": loyalty,
         "degas": degas_info,
         "available_plans": available_plans,
+        "subscription_plans": subscription_plans,
         "addresses": raw_addresses if isinstance(raw_addresses, list) else [],
         "calendar_events": calendar_events,
         "customer": customer_info,

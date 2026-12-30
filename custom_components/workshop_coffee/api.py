@@ -17,11 +17,13 @@ from .const import (
     AUTH_MODE_COOKIE,
     AUTH_MODE_SIGNATURE,
     DEFAULT_API_BASE_URL,
+    DEFAULT_CATALOG_CACHE_SECONDS,
     DEFAULT_COUNTRY_CODE,
     DEFAULT_PORTAL_PATH,
     DEFAULT_RENEW_LEEWAY_SECONDS,
     DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_SHOP_DOMAIN,
+    DEFAULT_STOREFRONT_API_VERSION,
     DEFAULT_STORE_URL,
     DEFAULT_USER_AGENT,
     HEADER_CUSTOMER_ID,
@@ -129,6 +131,14 @@ def parse_portal_validation(
     }
 
 
+def _extract_storefront_token(html_text: str) -> str | None:
+    """Extract the public Shopify Storefront API access token from portal HTML."""
+    if not html_text:
+        return None
+    match = re.search(r'"accessToken"\s*:\s*"([a-f0-9]{32})"', html_text)
+    return match.group(1) if match else None
+
+
 def _normalize_exp_ms(exp: int | str) -> int:
     val = int(exp)
     # Convert seconds to milliseconds if a 10-digit unix timestamp was supplied
@@ -170,6 +180,8 @@ class WorkshopCoffeeClient:
         self._session = session
         self._auth_lock = asyncio.Lock()
         self._last_renewed_at: str | None = None
+        self._storefront_token: str | None = None
+        self._catalog_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -272,6 +284,9 @@ class WorkshopCoffeeClient:
                 )
 
             parsed = parse_portal_validation(body, default_shop_domain=self.shop_domain)
+            token = _extract_storefront_token(body)
+            if token:
+                self._storefront_token = token
             self._shopify_id = parsed["shopify_id"]
             self._signature = parsed["signature"]
             self._exp = _normalize_exp_ms(parsed["exp"])
@@ -419,6 +434,188 @@ class WorkshopCoffeeClient:
             return data["addresses"]
         return []
 
+    async def async_get_loyalty(self) -> dict[str, Any]:
+        """Fetch Smartrr loyalty program config and redeemable incentives."""
+        try:
+            data = await self._request("GET", "/loyalty")
+            return data if isinstance(data, dict) else {}
+        except WorkshopCoffeeError as err:
+            _LOGGER.debug("Could not fetch loyalty config: %s", err)
+            return {}
+
+    async def async_ensure_storefront_token(self) -> str | None:
+        """Fetch the public Shopify Storefront access token anonymously if needed."""
+        if self._storefront_token:
+            return self._storefront_token
+        url = f"{self.store_url}{self.portal_path}?country={self.country_code}"
+        session = await self._get_session()
+        try:
+            async with session.get(
+                url,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml",
+                    "User-Agent": DEFAULT_USER_AGENT,
+                },
+                allow_redirects=True,
+            ) as resp:
+                if resp.status >= 400:
+                    return None
+                body = await resp.text()
+        except aiohttp.ClientError as err:
+            _LOGGER.debug("Could not fetch storefront HTML for token: %s", err)
+            return None
+        token = _extract_storefront_token(body)
+        if token:
+            self._storefront_token = token
+        return token
+
+    async def async_fetch_variant_catalog(
+        self, variant_gids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Enrich Shopify ProductVariant GIDs using the public Storefront GraphQL API."""
+        now = time.monotonic()
+        unique_gids = list(
+            dict.fromkeys(normalize_variant_gid(g) for g in variant_gids if g)
+        )
+        if not unique_gids:
+            return {}
+
+        result: dict[str, dict[str, Any]] = {}
+        missing: list[str] = []
+        for gid in unique_gids:
+            cached = self._catalog_cache.get(gid)
+            if cached and (now - cached[0]) < DEFAULT_CATALOG_CACHE_SECONDS:
+                result[gid] = cached[1]
+            else:
+                missing.append(gid)
+
+        if not missing:
+            return result
+
+        token = await self.async_ensure_storefront_token()
+        if not token:
+            return result
+
+        query = """
+        query($ids: [ID!]!) {
+          nodes(ids: $ids) {
+            ... on ProductVariant {
+              id
+              title
+              image { url }
+              price { amount currencyCode }
+              product {
+                id
+                title
+                handle
+                productType
+                onlineStoreUrl
+                featuredImage { url }
+                variants(first: 25) {
+                  nodes {
+                    id
+                    title
+                    availableForSale
+                    price { amount currencyCode }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """
+        gql_url = f"{self.store_url}/api/{DEFAULT_STOREFRONT_API_VERSION}/graphql.json"
+        session = await self._get_session()
+        try:
+            async with session.request(
+                "POST",
+                gql_url,
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "X-Shopify-Storefront-Access-Token": token,
+                    "User-Agent": DEFAULT_USER_AGENT,
+                },
+                json={"query": query, "variables": {"ids": missing}},
+            ) as resp:
+                if resp.status >= 400:
+                    _LOGGER.debug(
+                        "Storefront GraphQL returned HTTP %s", resp.status
+                    )
+                    return result
+                text = await resp.text()
+            payload = json.loads(text)
+        except (aiohttp.ClientError, ValueError) as err:
+            _LOGGER.debug("Storefront GraphQL lookup failed: %s", err)
+            return result
+
+        nodes = (payload.get("data") or {}).get("nodes") if isinstance(payload, dict) else None
+        if not isinstance(nodes, list):
+            return result
+
+        fetched_at = time.monotonic()
+        for node in nodes:
+            if not isinstance(node, dict) or not node.get("id"):
+                continue
+            gid = str(node["id"])
+            product = node.get("product") if isinstance(node.get("product"), dict) else {}
+            variant_img = (node.get("image") or {}).get("url") if isinstance(node.get("image"), dict) else None
+            prod_img = (
+                (product.get("featuredImage") or {}).get("url")
+                if isinstance(product.get("featuredImage"), dict)
+                else None
+            )
+            price_obj = node.get("price") if isinstance(node.get("price"), dict) else {}
+            raw_siblings = (
+                ((product.get("variants") or {}).get("nodes"))
+                if isinstance(product.get("variants"), dict)
+                else []
+            )
+            siblings: list[dict[str, Any]] = []
+            for sv in raw_siblings or []:
+                if not isinstance(sv, dict) or not sv.get("id"):
+                    continue
+                sv_price = sv.get("price") if isinstance(sv.get("price"), dict) else {}
+                try:
+                    sv_amount = round(float(sv_price["amount"]), 2) if sv_price.get("amount") is not None else None
+                except (TypeError, ValueError):
+                    sv_amount = None
+                siblings.append(
+                    {
+                        "id": str(sv["id"]),
+                        "numeric_id": str(sv["id"]).rsplit("/", 1)[-1],
+                        "title": str(sv.get("title") or ""),
+                        "available": bool(sv.get("availableForSale", True)),
+                        "price": sv_amount,
+                        "currency": str(sv_price.get("currencyCode") or "GBP").upper(),
+                    }
+                )
+            try:
+                retail_price = (
+                    round(float(price_obj["amount"]), 2)
+                    if price_obj.get("amount") is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                retail_price = None
+
+            entry = {
+                "variant_gid": gid,
+                "variant_title": str(node.get("title") or ""),
+                "product_id": str(product.get("id") or ""),
+                "product_title": str(product.get("title") or ""),
+                "product_handle": str(product.get("handle") or ""),
+                "product_type": str(product.get("productType") or ""),
+                "product_url": str(product.get("onlineStoreUrl") or ""),
+                "image_url": variant_img or prod_img or "",
+                "retail_price": retail_price,
+                "retail_currency": str(price_obj.get("currencyCode") or "GBP").upper(),
+                "sibling_variants": siblings,
+            }
+            self._catalog_cache[gid] = (fetched_at, entry)
+            result[gid] = entry
+        return result
+
     async def async_fetch_snapshot(
         self,
         *,
@@ -442,11 +639,13 @@ class WorkshopCoffeeClient:
         orders: list[dict[str, Any]] = []
         configs: Any = {}
         addresses: list[dict[str, Any]] = []
+        loyalty: dict[str, Any] = {}
 
         results = await asyncio.gather(
             self.async_get_orders_history(),
             self.async_get_all_configs(),
             self.async_get_addresses(),
+            self.async_get_loyalty(),
             return_exceptions=True,
         )
         if not isinstance(results[0], Exception):
@@ -461,6 +660,36 @@ class WorkshopCoffeeClient:
             addresses = results[2]
         else:
             _LOGGER.debug("Could not fetch addresses: %s", results[2])
+        if not isinstance(results[3], Exception) and isinstance(results[3], dict):
+            loyalty = results[3]
+
+        # Collect Shopify ProductVariant GIDs for Storefront enrichment
+        variant_gids: list[str] = []
+        for ps in purchase_states:
+            if not isinstance(ps, dict):
+                continue
+            for li in ps.get("stLineItems") or []:
+                if isinstance(li, dict):
+                    vnt = li.get("vnt") if isinstance(li.get("vnt"), dict) else {}
+                    gid = vnt.get("shopifyId") or li.get("variantId")
+                    if gid:
+                        variant_gids.append(str(gid))
+        for order in orders[:15]:
+            if not isinstance(order, dict):
+                continue
+            for li in order.get("items") or order.get("lineItems") or []:
+                if isinstance(li, dict):
+                    vnt = li.get("vnt") if isinstance(li.get("vnt"), dict) else {}
+                    gid = vnt.get("shopifyId") or li.get("variantId")
+                    if gid:
+                        variant_gids.append(str(gid))
+
+        variant_catalog: dict[str, dict[str, Any]] = {}
+        if variant_gids:
+            try:
+                variant_catalog = await self.async_fetch_variant_catalog(variant_gids)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Variant catalog enrichment skipped: %s", err)
 
         return build_snapshot(
             session_data=session_data,
@@ -469,6 +698,8 @@ class WorkshopCoffeeClient:
             raw_configs=configs,
             raw_addresses=addresses,
             credentials_info=self.credentials_info(),
+            raw_loyalty=loyalty,
+            variant_catalog=variant_catalog,
             country_code=self.country_code,
             roast_profile_override=roast_profile,
             espresso_degas_days=espresso_degas_days,
