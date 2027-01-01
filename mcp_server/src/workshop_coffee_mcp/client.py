@@ -717,22 +717,37 @@ class WorkshopCoffeeMCPClient:
 
     async def get_orders(self, year: int | None = None) -> list[dict[str, Any]]:
         today = date.today()
-        yr = year or today.year
-        raw = await self.request(
-            "GET",
-            "/orders-history",
-            params={"filterLike[year]": str(yr), "pageNumber": "0", "pageSize": "250"},
+        years = [int(year)] if year is not None else [today.year, today.year - 1]
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for yr in years:
+            raw = await self.request(
+                "GET",
+                "/orders-history",
+                params={"filterLike[year]": str(yr), "pageNumber": "0", "pageSize": "250"},
+            )
+            batch = raw.get("data") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            for o in batch or []:
+                if not isinstance(o, dict):
+                    continue
+                key = str(o.get("id") or o.get("orderId") or o.get("name") or "")
+                if key and key in seen:
+                    continue
+                if key:
+                    seen.add(key)
+                items.append(o)
+        items.sort(
+            key=lambda o: str(o.get("createdAt") or o.get("orderDate") or o.get("created_at") or ""),
+            reverse=True,
         )
-        items = raw.get("data") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
         gids = [
             str((li.get("vnt") or {}).get("shopifyId") or li.get("variantId"))
             for o in items[:15]
-            if isinstance(o, dict)
             for li in (o.get("items") or o.get("lineItems") or [])
             if isinstance(li, dict) and ((li.get("vnt") or {}).get("shopifyId") or li.get("variantId"))
         ]
         catalog = await self.enrich_variants(gids) if gids else {}
-        orders = [_summarize_order(o, variant_catalog=catalog) for o in items if isinstance(o, dict)]
+        orders = [_summarize_order(o, variant_catalog=catalog) for o in items]
         orders.sort(key=lambda o: o.get("order_date") or "", reverse=True)
         return orders
 
